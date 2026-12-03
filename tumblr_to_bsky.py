@@ -190,6 +190,10 @@ DAILY_WINDOW = (12, 23)  # Berlin hours allowed for the daily post
 EXTRA_START = (11, 13)   # first extra of the day goes out in this hour range
 EXTRA_EARLIEST = 7       # extras never go out before this hour
 DAILY_GAP = 3            # min hours between Day posts when posting several a day
+DAILY_EARLIEST = 18      # one-a-day mode: post at the first check from this hour on
+# GitHub only runs a handful of the scheduled checks each day, at random
+# times, so a fixed evening hour often had no check after it and the day was
+# skipped. "First check after 18:00" lands in the busy evening hours anyway.
 EXTRA_SPACING = (2, 3)   # hours between extras
 EXTRA_BEFORE_DAILY = 2   # extras stop this many hours before the daily post
 DEFAULT_ACTIVITY = {h: (3 if 14 <= h <= 21 else 1) for h in range(24)}  # UTC
@@ -212,7 +216,7 @@ def todays_slots(day):
     """Sorted Berlin hours of the Day posts on `day`."""
     n = posts_per_day()
     if n == 1:
-        return [todays_slot(day)]
+        return [DAILY_EARLIEST]
     activity = dict(DEFAULT_ACTIVITY)
     if POPULARITY.exists():
         try:
@@ -305,7 +309,16 @@ def plan(now=None):
     if done >= len(slots):
         return None, f"All {len(slots)} Day post(s) done today."
     slot = slots[done]
+    yesterday = (now.date() - datetime.timedelta(days=1)).isoformat()
+    if len(slots) == 1 and st.get("date") and st["date"] < yesterday:
+        # yesterday got skipped (GitHub ran no evening check): don't risk
+        # another day, post from noon on
+        slot = min(slot, DAILY_WINDOW[0])
 
+    if pending and now.hour >= slot:
+        # the Day post is due but its add-ons are still waiting: catch them
+        # up now (the workflow posts several in one run, a few minutes apart)
+        return "extra", f"Catching up {len(pending)} add-on(s) before the Day post."
     if pending:
         k = len(pending)
         last = datetime.datetime.fromisoformat(st["last_time"]).astimezone(TZ) if st.get("last_time") else None
