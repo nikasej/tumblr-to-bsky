@@ -1,5 +1,10 @@
 name: engagement-stats
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      probe:
+        description: "Tags to measure instead (space separated)"
+        default: ""
 permissions:
   contents: read
 jobs:
@@ -11,7 +16,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install atproto==0.0.73
-      - run: python tools/engagement.py
+      - run: if [ -n "$PROBE" ]; then python tools/tag_probe.py $PROBE; else python tools/engagement.py; fi
         env:
+          PROBE: ${{ inputs.probe }}
           BSKY_HANDLE: ${{ secrets.BSKY_HANDLE }}
           BSKY_APP_PASSWORD: ${{ secrets.BSKY_APP_PASSWORD }}
