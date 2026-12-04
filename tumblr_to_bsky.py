@@ -188,9 +188,12 @@ TZ = ZoneInfo("Europe/Berlin")
 PEAK_HOURS = 6           # choose the daily hour among this many busiest hours
 DAILY_WINDOW = (12, 23)  # Berlin hours allowed for the daily post
 EXTRA_START = (11, 13)   # first extra of the day goes out in this hour range
-EXTRA_EARLIEST = 7       # extras never go out before this hour
+EXTRA_EARLIEST = 11      # extras never go out before this hour
 DAILY_GAP = 3            # min hours between Day posts when posting several a day
 DAILY_EARLIEST = 18      # one-a-day mode: post at the first check from this hour on
+LATEST_HOUR = 22         # nothing goes out from 22:00 on: late posts got 1-3 likes vs 4-12
+MIN_GAP_HOURS = 3        # posts closer than this split the attention (Day 16: 2 likes,
+                         # 17 min after a 12-like post)
 # GitHub only runs a handful of the scheduled checks each day, at random
 # times, so a fixed evening hour often had no check after it and the day was
 # skipped. "First check after 18:00" lands in the busy evening hours anyway.
@@ -304,6 +307,12 @@ def plan(now=None):
     st = load_state()
     waiting = {m["id"] for _, m in queue}
     pending = [i for i in st["pending"] if i in waiting]
+    if now.hour >= LATEST_HOUR or now.hour < EXTRA_EARLIEST:
+        return None, f"Outside posting hours ({EXTRA_EARLIEST}:00-{LATEST_HOUR}:00 Berlin)."
+    if st.get("last_time"):
+        since = now - datetime.datetime.fromisoformat(st["last_time"]).astimezone(TZ)
+        if since < datetime.timedelta(hours=MIN_GAP_HOURS):
+            return None, f"Last post was {since.seconds // 60} min ago; keeping posts {MIN_GAP_HOURS}h+ apart."
     slots = todays_slots(now.date())
     done = st.get("daily_count", 1) if st.get("date") == today else 0
     if done >= len(slots):
@@ -588,9 +597,11 @@ TAG_RULES = [
     ("theme", "ventart", 51, r"vent art", None),
     ("theme", "artprogress", 22, r"art (progress|improvement|development)", None),
 ]
-GROUP_ORDER = ["medium", "subject", "fandom", "material", "technique", "theme"]
-MAX_TAGS = 5      # #art plus up to 4 specific tags
+GROUP_ORDER = ["medium", "subject", "fandom", "technique", "material", "theme"]
+REACH_GROUPS = 4  # medium, subject, fandom, technique: what art feeds/browsers follow
+MAX_TAGS = 6      # #art #artsky plus up to 4 specific tags
 MIN_WEEKLY = 50   # skip tags almost nobody on Bluesky uses
+CORE_TAGS = ["art", "artsky"]  # Bluesky's main art tags: every post is art
 POPULARITY = Path("tag_popularity.json")
 
 
@@ -605,7 +616,13 @@ def popularity():
 
 
 def bsky_tags(tumblr_tags, caption=""):
-    """Translate a post's Tumblr tags into a short list of popular Bluesky tags."""
+    """Translate a post's Tumblr tags into popular Bluesky tags.
+
+    Reach comes almost entirely from people browsing hashtag art feeds
+    (Dec 2026 stats: ~90% of likes from non-followers, within minutes), so
+    the tags that art browsers follow come first: medium, subject, fandom,
+    technique. Mood/era tags (#throwback, #nostalgia) and small material
+    tags (#pencil) only fill leftover space."""
     src = [t.lower().strip() for t in tumblr_tags]
     cap = caption.lower()
     pop = popularity()
@@ -616,14 +633,20 @@ def bsky_tags(tumblr_tags, caption=""):
         if any(re.search(rx, t) for t in src) or (cap_rx and re.search(cap_rx, cap)):
             hits[tag] = (GROUP_ORDER.index(group), -pop[tag])
     picked = sorted(hits, key=hits.get)
-    # one per group first so a post gets variety, then fill by priority
+    reach = [t for t in picked if hits[t][0] < REACH_GROUPS]
+    filler = [t for t in picked if hits[t][0] >= REACH_GROUPS]
+    # one per reach group first, then other reach tags, then fillers
     out, seen = [], set()
-    for tag in picked:
+    for tag in reach:
         if hits[tag][0] not in seen:
             out.append(tag)
             seen.add(hits[tag][0])
-    out += [t for t in picked if t not in out]
-    return ["art"] + out[: MAX_TAGS - 1]
+    out += [t for t in reach if t not in out]
+    # everything here is drawn: #drawing (3000+/week) beats any filler
+    if "drawing" not in out:
+        out.append("drawing")
+    out += filler
+    return CORE_TAGS + out[: MAX_TAGS - len(CORE_TAGS)]
 
 
 # ---------- SELF-REBLOGS ----------
