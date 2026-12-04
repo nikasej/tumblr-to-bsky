@@ -40,3 +40,36 @@ for it in items:
         "langs": rec.langs,
     }
     print("POST", json.dumps(out, ensure_ascii=False))
+
+# --- who liked each top-level post: followers vs strangers (found via feeds/tags)
+followers, cur = set(), None
+while True:
+    r = c.get_followers(actor=me, cursor=cur, limit=100)
+    followers |= {f.did for f in r.followers}
+    cur = r.cursor
+    if not cur:
+        break
+for it in items:
+    p = it.post
+    if it.reason is not None or p.author.did != me or getattr(p.record, "reply", None) or not p.like_count:
+        continue
+    likers, cur = [], None
+    while True:
+        r = c.get_likes(uri=p.uri, cursor=cur, limit=100)
+        likers += [(l.actor.did, l.created_at) for l in r.likes]
+        cur = r.cursor
+        if not cur:
+            break
+    print("LIKERS", json.dumps({"uri": p.uri, "likers": [d for d, _ in likers],
+                                "followers": sum(d in followers for d, _ in likers),
+                                "times": [t for _, t in likers]}))
+
+# --- your own activity: likes you gave, by day
+cur, given = None, []
+for _ in range(20):
+    r = c.app.bsky.feed.get_actor_likes({"actor": me, "cursor": cur, "limit": 100})
+    given += [str(f.post.indexed_at) for f in r.feed]  # liked post's time (close enough per day)
+    cur = r.cursor
+    if not cur or not r.feed:
+        break
+print("GIVEN", json.dumps(given))
